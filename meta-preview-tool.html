@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meta Ad Preview Generator</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #f5f5f5; color: #1a1a1a; padding: 32px 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 28px; max-width: 740px; margin: 0 auto; box-shadow: 0 2px 12px rgba(0,0,0,0.08); }
+  h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .sub { color: #555; font-size: 14px; margin-bottom: 24px; }
+  label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; margin-top: 16px; }
+  input[type=password], textarea {
+    width: 100%; padding: 9px 12px; border: 1.5px solid #d0d0d0;
+    border-radius: 8px; font-size: 14px; outline: none; background: #fff;
+  }
+  textarea { resize: vertical; font-family: monospace; font-size: 13px; }
+  .hint { font-size: 12px; color: #888; margin-top: 4px; }
+  .hint a { color: #1877f2; }
+  .formats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; margin-bottom: 20px; }
+  .fmt-btn {
+    padding: 6px 14px; border-radius: 20px; font-size: 13px; cursor: pointer;
+    border: 1.5px solid #d0d0d0; background: #fff; color: #444; font-weight: 400;
+  }
+  .fmt-btn.active { border-color: #1877f2; background: #e8f0fe; color: #1877f2; font-weight: 600; }
+  #runBtn {
+    background: #1877f2; color: #fff; border: none; padding: 10px 24px;
+    border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; margin-top: 4px;
+  }
+  #runBtn:disabled { background: #999; cursor: not-allowed; }
+  #progress { font-size: 13px; color: #666; margin-top: 10px; min-height: 20px; }
+  #error { color: #c0392b; font-size: 13px; margin-top: 8px; }
+  #results { margin-top: 24px; }
+  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .results-header h2 { font-size: 16px; font-weight: 700; }
+  #copyAll {
+    background: #f0f0f0; border: none; border-radius: 6px;
+    padding: 6px 14px; font-size: 13px; cursor: pointer; font-weight: 600; color: #333;
+  }
+  #copyAll.done { background: #27ae60; color: #fff; }
+  .group { margin-bottom: 20px; }
+  .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .badge {
+    color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px;
+  }
+  .group-name { font-weight: 700; font-size: 14px; }
+  .group-count { font-size: 12px; color: #888; }
+  .ad-card {
+    background: #f8f9fa; border-radius: 10px; padding: 12px 16px;
+    margin-bottom: 8px; border: 1px solid #e0e0e0;
+  }
+  .ad-card.indented { margin-left: 16px; }
+  .ad-name { font-weight: 600; font-size: 13px; margin-bottom: 8px; color: #333; }
+  .ad-id-label { font-family: monospace; color: #888; font-weight: 400; font-size: 11px; margin-left: 8px; }
+  .format-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .fmt-label {
+    font-size: 12px; background: #e8e8e8; border-radius: 4px;
+    padding: 2px 7px; min-width: 175px;
+  }
+  .fmt-row a { color: #1877f2; font-size: 13px; text-decoration: none; }
+  .fmt-row a:hover { text-decoration: underline; }
+  .fmt-error { color: #c0392b; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🔗 Meta Ad Preview Generator</h1>
+  <p class="sub">Klistra in kampanj-ID, annonsset-ID eller annons-ID — verktyget löser upp allt automatiskt.</p>
+
+  <label>Access Token</label>
+  <input type="password" id="token" placeholder="EAABsbCS..." />
+  <p class="hint">Hämta via <a href="https://developers.facebook.com/tools/explorer/" target="_blank">Graph API Explorer</a>. Behörighet: <code>ads_read</code></p>
+
+  <label>ID:n (kampanj, annonsset eller annons)</label>
+  <textarea id="adIds" rows="5" placeholder="120210000000001&#10;120210000000002&#10;120210000000003"></textarea>
+  <p class="hint">Blanda fritt — ett ID per rad eller kommaseparerat.</p>
+
+  <label>Placeringar</label>
+  <div class="formats" id="formats"></div>
+
+  <p id="error"></p>
+  <button id="runBtn" onclick="run()">Generera previewlänkar</button>
+  <p id="progress"></p>
+
+  <div id="results"></div>
+</div>
+
+<script>
+const API = "https://graph.facebook.com/v19.0";
+const FORMATS = [
+  { id: "DESKTOP_FEED_STANDARD", label: "Facebook Feed (Desktop)" },
+  { id: "MOBILE_FEED_STANDARD", label: "Facebook Feed (Mobil)" },
+  { id: "INSTAGRAM_STANDARD", label: "Instagram Feed" },
+  { id: "INSTAGRAM_STORY", label: "Instagram Stories" },
+  { id: "INSTAGRAM_REELS", label: "Instagram Reels" },
+];
+let selectedFormats = ["DESKTOP_FEED_STANDARD", "INSTAGRAM_STANDARD"];
+
+// Render format buttons
+const fmtContainer = document.getElementById("formats");
+FORMATS.forEach(f => {
+  const btn = document.createElement("button");
+  btn.className = "fmt-btn" + (selectedFormats.includes(f.id) ? " active" : "");
+  btn.textContent = f.label;
+  btn.onclick = () => {
+    if (selectedFormats.includes(f.id)) selectedFormats = selectedFormats.filter(x => x !== f.id);
+    else selectedFormats.push(f.id);
+    btn.className = "fmt-btn" + (selectedFormats.includes(f.id) ? " active" : "");
+  };
+  fmtContainer.appendChild(btn);
+});
+
+async function fetchJSON(url) {
+  const res = await fetch(url);
+  return res.json();
+}
+
+async function resolveAdIds(rawId, token) {
+  const info = await fetchJSON(`${API}/${rawId}?fields=id,name&access_token=${token}`);
+  if (info.error) return { error: info.error.message, adIds: [] };
+  const name = info.name || rawId;
+
+  // Try campaign → adsets
+  const adsets = await fetchJSON(`${API}/${rawId}/adsets?fields=id&limit=100&access_token=${token}`);
+  if (!adsets.error && adsets.data && adsets.data.length > 0) {
+    let adIds = [];
+    for (const as of adsets.data) {
+      const ads = await fetchJSON(`${API}/${as.id}/ads?fields=id,name&limit=100&access_token=${token}`);
+      if (!ads.error) adIds = adIds.concat(ads.data.map(a => ({ id: a.id, name: a.name })));
+    }
+    return { label: name, type: "campaign", adIds };
+  }
+
+  // Try adset → ads
+  const adsInSet = await fetchJSON(`${API}/${rawId}/ads?fields=id,name&limit=100&access_token=${token}`);
+  if (!adsInSet.error && adsInSet.data && adsInSet.data.length > 0) {
+    return { label: name, type: "adset", adIds: adsInSet.data.map(a => ({ id: a.id, name: a.name })) };
+  }
+
+  // Plain ad ID
+  return { label: name, type: "ad", adIds: [{ id: rawId, name }] };
+}
+
+const typeLabel = { campaign: "Kampanj", adset: "Annonsset", ad: "Annons" };
+const typeColor = { campaign: "#6f42c1", adset: "#0d6efd", ad: "#198754" };
+
+let allGroups = [];
+
+async function run() {
+  const token = document.getElementById("token").value.trim();
+  const rawIds = document.getElementById("adIds").value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  const errEl = document.getElementById("error");
+  errEl.textContent = "";
+
+  if (!token) { errEl.textContent = "⚠️ Fyll i ditt access token."; return; }
+  if (!rawIds.length) { errEl.textContent = "⚠️ Lägg till minst ett ID."; return; }
+  if (!selectedFormats.length) { errEl.textContent = "⚠️ Välj minst ett format."; return; }
+
+  const btn = document.getElementById("runBtn");
+  btn.disabled = true;
+  btn.textContent = "Hämtar...";
+  document.getElementById("results").innerHTML = "";
+  allGroups = [];
+
+  for (const rawId of rawIds) {
+    setProgress(`Löser upp ID: ${rawId}...`);
+    const { label, type, adIds, error } = await resolveAdIds(rawId, token);
+
+    if (error) {
+      allGroups.push({ label: rawId, type: "?", ads: [{ adId: rawId, adName: rawId, error, formats: [] }] });
+      renderResults();
+      continue;
+    }
+
+    const group = { label, type, adIds: adIds.length, ads: [] };
+
+    for (const { id: adId, name: adName } of adIds) {
+      setProgress(`Hämtar previews för "${adName || adId}"...`);
+      const adResult = { adId, adName, formats: [] };
+      for (const fmt of selectedFormats) {
+        try {
+          const url = `${API}/${adId}/previews?ad_format=${fmt}&access_token=${token}`;
+          const json = await fetchJSON(url);
+          if (json.error) {
+            adResult.formats.push({ fmt, error: json.error.message });
+          } else {
+            const iframe = json.data?.[0]?.body || "";
+            const match = iframe.match(/href="([^"]+)"/);
+            const previewUrl = match ? match[1].replace(/&amp;/g, "&") : null;
+            adResult.formats.push({ fmt, previewUrl });
+          }
+        } catch {
+          adResult.formats.push({ fmt, error: "Nätverksfel" });
+        }
+      }
+      group.ads.push(adResult);
+    }
+    allGroups.push(group);
+    renderResults();
+  }
+
+  setProgress("");
+  btn.disabled = false;
+  btn.textContent = "Generera previewlänkar";
+}
+
+function setProgress(msg) {
+  document.getElementById("progress").textContent = msg ? "⏳ " + msg : "";
+}
+
+function renderResults() {
+  const container = document.getElementById("results");
+  const allLines = allGroups.flatMap(g =>
+    g.ads.flatMap(a =>
+      a.formats.filter(f => f.previewUrl).map(f => {
+        const fLabel = FORMATS.find(x => x.id === f.fmt)?.label || f.fmt;
+        return `${g.label} | ${a.adName || a.adId} | ${fLabel} | ${f.previewUrl}`;
+      })
+    )
+  ).join("\n");
+
+  let html = `<div class="results-header">
+    <h2>Resultat</h2>
+    ${allLines ? `<button id="copyAll" onclick="copyAll()">Kopiera alla</button>` : ""}
+  </div>`;
+
+  for (const g of allGroups) {
+    const indented = g.type !== "ad";
+    html += `<div class="group">
+      <div class="group-header">
+        <span class="badge" style="background:${typeColor[g.type] || '#888'}">${typeLabel[g.type] || g.type}</span>
+        <span class="group-name">${g.label}</span>
+        <span class="group-count">${g.ads.length} annons${g.ads.length !== 1 ? "er" : ""}</span>
+      </div>`;
+
+    for (const a of g.ads) {
+      html += `<div class="ad-card ${indented ? "indented" : ""}">`;
+      if (indented) {
+        html += `<p class="ad-name">📢 ${a.adName || a.adId}<span class="ad-id-label">${a.adId}</span></p>`;
+      }
+      if (a.error) {
+        html += `<p class="fmt-error">❌ ${a.error}</p>`;
+      }
+      for (const f of a.formats) {
+        const fLabel = FORMATS.find(x => x.id === f.fmt)?.label || f.fmt;
+        html += `<div class="format-row">
+          <span class="fmt-label">${fLabel}</span>
+          ${f.error
+            ? `<span class="fmt-error">❌ ${f.error}</span>`
+            : f.previewUrl
+              ? `<a href="${f.previewUrl}" target="_blank">🔗 Öppna preview</a>`
+              : `<span style="color:#888;font-size:12px">Ingen länk</span>`
+          }
+        </div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+
+  container.innerHTML = html;
+}
+
+function copyAll() {
+  const lines = allGroups.flatMap(g =>
+    g.ads.flatMap(a =>
+      a.formats.filter(f => f.previewUrl).map(f => {
+        const fLabel = FORMATS.find(x => x.id === f.fmt)?.label || f.fmt;
+        return `${g.label} | ${a.adName || a.adId} | ${fLabel} | ${f.previewUrl}`;
+      })
+    )
+  ).join("\n");
+  navigator.clipboard.writeText(lines);
+  const btn = document.getElementById("copyAll");
+  btn.textContent = "✓ Kopierat!";
+  btn.className = "done";
+  setTimeout(() => { btn.textContent = "Kopiera alla"; btn.className = ""; }, 2000);
+}
+</script>
+</body>
+</html>
