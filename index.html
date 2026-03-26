@@ -26,13 +26,16 @@
   #progress { font-size: 13px; color: #666; margin-top: 10px; min-height: 20px; }
   #error { color: #c0392b; font-size: 13px; margin-top: 8px; }
   #results { margin-top: 24px; }
-  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
   .results-header h2 { font-size: 16px; font-weight: 700; }
-  #copyAll {
-    background: #f0f0f0; border: none; border-radius: 6px;
-    padding: 6px 14px; font-size: 13px; cursor: pointer; font-weight: 600; color: #333;
+  .results-actions { display: flex; gap: 8px; }
+  #copyAll, #downloadBtn {
+    border: none; border-radius: 6px;
+    padding: 6px 14px; font-size: 13px; cursor: pointer; font-weight: 600;
   }
+  #copyAll { background: #f0f0f0; color: #333; }
   #copyAll.done { background: #27ae60; color: #fff; }
+  #downloadBtn { background: #1877f2; color: #fff; }
   .group { margin-bottom: 20px; }
   .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .badge { color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
@@ -193,7 +196,10 @@ function renderResults() {
 
   let html = `<div class="results-header">
     <h2>Resultat</h2>
-    ${allLines ? `<button id="copyAll" onclick="copyAll()">Kopiera alla</button>` : ""}
+    ${allLines ? `<div class="results-actions">
+      <button id="copyAll" onclick="copyAll()">Kopiera alla</button>
+      <button id="downloadBtn" onclick="downloadReport()">⬇ Ladda ner rapport</button>
+    </div>` : ""}
   </div>`;
 
   for (const g of allGroups) {
@@ -227,6 +233,101 @@ function renderResults() {
   }
 
   container.innerHTML = html;
+}
+
+function downloadReport() {
+  const date = new Date().toLocaleDateString("sv-SE");
+
+  // Coop logo as inline SVG (green wordmark)
+  const coopLogo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220" width="120" height="44">
+    <rect width="600" height="220" fill="#000"/>
+    <text x="50%" y="58%" dominant-baseline="middle" text-anchor="middle"
+      font-family="Arial Black, Arial, sans-serif" font-weight="900"
+      font-size="160" fill="#00A550" letter-spacing="-8">coop</text>
+  </svg>`;
+
+  let rows = "";
+  let rowIndex = 0;
+  for (const g of allGroups) {
+    for (const a of g.ads) {
+      if (!a.preview_shareable_link) continue;
+      const bg = rowIndex % 2 === 0 ? "#1a1a1a" : "#222";
+      rows += `<tr style="background:${bg}">
+        <td style="padding:14px 20px;color:#aaa;font-size:12px;border-bottom:1px solid #333;">${g.account?.name || "—"}</td>
+        <td style="padding:14px 20px;color:#fff;font-size:13px;border-bottom:1px solid #333;">${a.name || a.id}</td>
+        <td style="padding:14px 20px;border-bottom:1px solid #333;text-align:center;">
+          <a href="${a.preview_shareable_link}" target="_blank"
+            style="display:inline-block;background:#00A550;color:#fff;text-decoration:none;
+            padding:7px 18px;border-radius:6px;font-size:13px;font-weight:600;letter-spacing:0.3px;">
+            Visa annons →
+          </a>
+        </td>
+      </tr>`;
+      rowIndex++;
+    }
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Annonspreview – ${date}</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #111; color: #fff; min-height: 100vh; }
+  .header { background: #000; padding: 32px 40px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #00A550; }
+  .header-left h1 { font-size: 13px; font-weight: 400; color: #aaa; margin-top: 10px; letter-spacing: 1px; text-transform: uppercase; }
+  .header-right { text-align: right; }
+  .header-right p { font-size: 12px; color: #666; margin-top: 4px; }
+  .scream-badge { font-size: 11px; color: #fff; background: #222; border: 1px solid #444; border-radius: 4px; padding: 3px 10px; display: inline-block; margin-bottom: 6px; letter-spacing: 1px; text-transform: uppercase; }
+  .content { padding: 40px; max-width: 1000px; margin: 0 auto; }
+  .summary { margin-bottom: 28px; color: #aaa; font-size: 13px; }
+  .summary strong { color: #fff; }
+  table { width: 100%; border-collapse: collapse; border-radius: 10px; overflow: hidden; }
+  thead tr { background: #000; }
+  thead th { padding: 12px 20px; text-align: left; font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 1px; border-bottom: 2px solid #00A550; }
+  .footer { text-align: center; padding: 40px; color: #444; font-size: 12px; border-top: 1px solid #222; margin-top: 40px; }
+  .footer span { color: #666; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-left">
+      ${coopLogo}
+      <h1>Annonspreview</h1>
+    </div>
+    <div class="header-right">
+      <div class="scream-badge">Scream Mediabyrå</div>
+      <p>Sammanställd ${date}</p>
+    </div>
+  </div>
+  <div class="content">
+    <p class="summary">Totalt <strong>${rowIndex} annonser</strong> — klicka på knappen för att förhandsgranska varje annons.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Konto</th>
+          <th>Annonsnamn</th>
+          <th style="text-align:center">Preview</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+  <div class="footer">
+    <span>Scream Mediabyrå AB • scream.se</span>
+  </div>
+</body>
+</html>`;
+
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `annonspreview-${date}.html`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function copyAll() {
