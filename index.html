@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Meta Ad Preview Generator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: system-ui, sans-serif; background: #f5f5f5; color: #1a1a1a; padding: 32px 20px; }
@@ -11,31 +12,21 @@
   h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
   .sub { color: #555; font-size: 14px; margin-bottom: 24px; }
   label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; margin-top: 16px; }
-  input[type=password], textarea {
-    width: 100%; padding: 9px 12px; border: 1.5px solid #d0d0d0;
-    border-radius: 8px; font-size: 14px; outline: none; background: #fff;
-  }
-  textarea { resize: vertical; font-family: monospace; font-size: 13px; }
+  textarea { width: 100%; padding: 9px 12px; border: 1.5px solid #d0d0d0; border-radius: 8px; font-size: 14px; outline: none; background: #fff; resize: vertical; font-family: monospace; font-size: 13px; }
   .hint { font-size: 12px; color: #888; margin-top: 4px; }
-  .hint a { color: #1877f2; }
-  #runBtn {
-    background: #1877f2; color: #fff; border: none; padding: 10px 24px;
-    border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; margin-top: 20px;
+  .actions { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  button {
+    padding: 10px 24px; border-radius: 8px; font-size: 15px;
+    font-weight: 600; cursor: pointer; border: none;
   }
+  #runBtn { background: #1877f2; color: #fff; }
   #runBtn:disabled { background: #999; cursor: not-allowed; }
+  #downloadBtn { background: #1d6f42; color: #fff; display: none; }
   #progress { font-size: 13px; color: #666; margin-top: 10px; min-height: 20px; }
   #error { color: #c0392b; font-size: 13px; margin-top: 8px; }
   #results { margin-top: 24px; }
-  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
   .results-header h2 { font-size: 16px; font-weight: 700; }
-  .results-actions { display: flex; gap: 8px; }
-  #copyAll, #downloadBtn {
-    border: none; border-radius: 6px;
-    padding: 6px 14px; font-size: 13px; cursor: pointer; font-weight: 600;
-  }
-  #copyAll { background: #f0f0f0; color: #333; }
-  #copyAll.done { background: #27ae60; color: #fff; }
-  #downloadBtn { background: #1877f2; color: #fff; }
   .group { margin-bottom: 20px; }
   .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .badge { color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
@@ -56,20 +47,26 @@
   <h1>🔗 Meta Ad Preview Generator</h1>
   <p class="sub">Klistra in kampanj-ID, annonsset-ID eller annons-ID — verktyget söker igenom alla konton automatiskt.</p>
 
+  <label>Annonskonto</label>
+  <select id="accountSelect" style="width:100%;padding:9px 12px;border:1.5px solid #d0d0d0;border-radius:8px;font-size:14px;outline:none;background:#fff;">
+    <option value="">— Välj konto —</option>
+  </select>
+
   <label>ID:n (kampanj, annonsset eller annons)</label>
   <textarea id="adIds" rows="5" placeholder="120210000000001&#10;120210000000002&#10;120210000000003"></textarea>
   <p class="hint">Ett ID per rad eller kommaseparerat.</p>
 
   <p id="error"></p>
-  <button id="runBtn" onclick="run()">Generera previewlänkar</button>
+  <div class="actions">
+    <button id="runBtn" onclick="run()">Generera previewlänkar</button>
+    <button id="downloadBtn" onclick="downloadExcel()">⬇ Ladda ner Excel</button>
+  </div>
   <p id="progress"></p>
 
   <div id="results"></div>
 </div>
 
 <script>
-const API = "https://graph.facebook.com/v19.0";
-
 // ============================================================
 // 🔑 KLISTRA IN DITT ACCESS TOKEN HÄR
 // ============================================================
@@ -78,61 +75,77 @@ const ACCESS_TOKEN = "EAAVHAHiX4V4BRBDZA3vOb1XMW6v45P01mvcfppeCusIL1fNP1QQx4mMJp
 
 // Hårdkodade annonskonton
 const AD_ACCOUNTS = [
-  { id: "3559365024305253", name: "Coop Smartly" },
-  { id: "785563639675746",  name: "Coop Marknad" },
+  { id: "3559365024305253",  name: "Coop Smartly" },
+  { id: "785563639675746",   name: "Coop Marknad" },
   { id: "10153033520445745", name: "Coop Föreningar" },
-  { id: "721137936364821",  name: "Coop Hotellpremien" },
+  { id: "721137936364821",   name: "Coop Hotellpremien" },
 ];
 
+const API = "https://graph.facebook.com/v19.0";
+
+// Fyll dropdown
+const sel = document.getElementById("accountSelect");
+AD_ACCOUNTS.forEach(a => {
+  const opt = document.createElement("option");
+  opt.value = a.id;
+  opt.textContent = a.name;
+  sel.appendChild(opt);
+});
+
 async function fetchJSON(url) {
+  console.log("GET", url.replace(ACCESS_TOKEN, "***TOKEN***"));
   const res = await fetch(url);
-  return res.json();
+  const json = await res.json();
+  if (json.error) console.warn("API error:", json.error.message);
+  return json;
 }
 
-// Hämta preview_shareable_link direkt för ett annons-ID
-async function getAdPreview(adId, token) {
-  const json = await fetchJSON(`${API}/${adId}?fields=id,name,preview_shareable_link&access_token=${token}`);
-  if (json.error) return { error: json.error.message };
-  return { id: json.id, name: json.name, link: json.preview_shareable_link };
+async function getAdPreview(adId) {
+  const json = await fetchJSON(`${API}/${adId}?fields=id,name,preview_shareable_link&access_token=${ACCESS_TOKEN}`);
+  if (json.error) return null;
+  return { id: json.id, name: json.name, preview_shareable_link: json.preview_shareable_link, account: null };
 }
 
-// Hitta vilket konto ett kampanj/annonsset-ID tillhör och hämta alla annonser
-async function findAdsInAccounts(rawId, token) {
-  for (const account of AD_ACCOUNTS) {
-    setProgress(`Söker i ${account.name}...`);
-
-    // Prova som kampanj
-    const adsets = await fetchJSON(`${API}/${rawId}/adsets?fields=id&limit=100&access_token=${token}`);
-    if (!adsets.error && adsets.data?.length > 0) {
-      let ads = [];
-      for (const as of adsets.data) {
-        const adsInSet = await fetchJSON(`${API}/${as.id}/ads?fields=id,name,preview_shareable_link&limit=100&access_token=${token}`);
-        if (!adsInSet.error) ads = ads.concat(adsInSet.data);
-      }
-      return { account, type: "campaign", ads };
+async function findAdsForId(rawId) {
+  // Try as campaign → adsets → ads
+  const adsets = await fetchJSON(`${API}/${rawId}/adsets?fields=id&limit=100&access_token=${ACCESS_TOKEN}`);
+  if (!adsets.error && adsets.data?.length > 0) {
+    let ads = [];
+    for (const as of adsets.data) {
+      const adsInSet = await fetchJSON(`${API}/${as.id}/ads?fields=id,name,preview_shareable_link&limit=200&access_token=${ACCESS_TOKEN}`);
+      if (!adsInSet.error && adsInSet.data) ads = ads.concat(adsInSet.data);
     }
-
-    // Prova som annonsset
-    const adsInSet = await fetchJSON(`${API}/${rawId}/ads?fields=id,name,preview_shareable_link&limit=100&access_token=${token}`);
-    if (!adsInSet.error && adsInSet.data?.length > 0) {
-      return { account, type: "adset", ads: adsInSet.data };
-    }
+    return { type: "campaign", ads };
   }
+
+  // Try as adset → ads
+  const adsInSet = await fetchJSON(`${API}/${rawId}/ads?fields=id,name,preview_shareable_link&limit=200&access_token=${ACCESS_TOKEN}`);
+  if (!adsInSet.error && adsInSet.data?.length > 0) {
+    return { type: "adset", ads: adsInSet.data };
+  }
+
   return null;
 }
 
 const typeLabel = { campaign: "Kampanj", adset: "Annonsset", ad: "Annons" };
-const typeColor = { campaign: "#6f42c1", adset: "#0d6efd", ad: "#198754" };
+const typeColor  = { campaign: "#6f42c1", adset: "#0d6efd", ad: "#198754" };
 
 let allGroups = [];
 
 async function run() {
-  const token = ACCESS_TOKEN;
   const rawIds = document.getElementById("adIds").value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-  const errEl = document.getElementById("error");
+  const errEl  = document.getElementById("error");
   errEl.textContent = "";
+  document.getElementById("downloadBtn").style.display = "none";
 
-  if (!token || token === "KLISTRA_IN_DITT_TOKEN_HÄR") { errEl.textContent = "⚠️ Öppna HTML-filen i en textredigerare och klistra in ditt access token i koden."; return; }
+  if (!ACCESS_TOKEN || ACCESS_TOKEN === "KLISTRA_IN_DITT_TOKEN_HÄR") {
+    errEl.textContent = "⚠️ Öppna HTML-filen i en textredigerare och klistra in ditt access token.";
+    return;
+  }
+  const selectedAccountId = document.getElementById("accountSelect").value;
+  const selectedAccount = AD_ACCOUNTS.find(a => a.id === selectedAccountId);
+
+  if (!selectedAccountId) { errEl.textContent = "⚠️ Välj ett annonskonto."; return; }
   if (!rawIds.length) { errEl.textContent = "⚠️ Lägg till minst ett ID."; return; }
 
   const btn = document.getElementById("runBtn");
@@ -144,42 +157,34 @@ async function run() {
   for (const rawId of rawIds) {
     setProgress(`Kollar ID: ${rawId}...`);
 
-    // Försök hämta direkt som annons-ID
-    const direct = await getAdPreview(rawId, token);
-    if (!direct.error) {
-      allGroups.push({
-        label: direct.name || rawId,
-        type: "ad",
-        account: null,
-        ads: [{ id: direct.id, name: direct.name, preview_shareable_link: direct.link }]
-      });
+    // 1. Försök direkt som annons-ID
+    const direct = await getAdPreview(rawId);
+    if (direct) {
+      direct.account = selectedAccount;
+      allGroups.push({ label: direct.name || rawId, type: "ad", account: selectedAccount, ads: [direct] });
       renderResults();
       continue;
     }
 
-    // Annars sök igenom konton
-    const result = await findAdsInAccounts(rawId, token);
-    if (result) {
-      allGroups.push({
-        label: rawId,
-        type: result.type,
-        account: result.account,
-        ads: result.ads
-      });
-    } else {
-      allGroups.push({
-        label: rawId,
-        type: "?",
-        account: null,
-        ads: [{ id: rawId, name: rawId, error: "Hittades inte i något annonskonto" }]
-      });
+    // 2. Försök som kampanj eller annonsset
+    const found = await findAdsForId(rawId);
+    if (found) {
+      allGroups.push({ label: rawId, type: found.type, account: selectedAccount, ads: found.ads });
+      renderResults();
+      continue;
     }
+
+    // 3. Hittades ingenting
+    allGroups.push({ label: rawId, type: "?", account: null, ads: [{ id: rawId, name: rawId, error: "Hittades inte" }] });
     renderResults();
   }
 
   setProgress("");
   btn.disabled = false;
   btn.textContent = "Generera previewlänkar";
+
+  const hasLinks = allGroups.some(g => g.ads.some(a => a.preview_shareable_link));
+  if (hasLinks) document.getElementById("downloadBtn").style.display = "inline-block";
 }
 
 function setProgress(msg) {
@@ -188,19 +193,7 @@ function setProgress(msg) {
 
 function renderResults() {
   const container = document.getElementById("results");
-  const allLines = allGroups.flatMap(g =>
-    g.ads.filter(a => a.preview_shareable_link).map(a =>
-      `${g.account?.name || ""} | ${a.name || a.id} | ${a.preview_shareable_link}`
-    )
-  ).join("\n");
-
-  let html = `<div class="results-header">
-    <h2>Resultat</h2>
-    ${allLines ? `<div class="results-actions">
-      <button id="copyAll" onclick="copyAll()">Kopiera alla</button>
-      <button id="downloadBtn" onclick="downloadReport()">⬇ Ladda ner rapport</button>
-    </div>` : ""}
-  </div>`;
+  let html = `<div class="results-header"><h2>Resultat</h2></div>`;
 
   for (const g of allGroups) {
     html += `<div class="group">
@@ -212,135 +205,55 @@ function renderResults() {
       </div>`;
 
     for (const a of g.ads) {
-      html += `<div class="ad-card">
-        <div class="ad-row">
-          <div class="ad-name">
-            ${a.name || a.id}
-            <span class="ad-id">${a.id || ""}</span>
-          </div>
-          <div class="ad-link">
-            ${a.error
-              ? `<span class="ad-error">❌ ${a.error}</span>`
-              : a.preview_shareable_link
-                ? `<a href="${a.preview_shareable_link}" target="_blank">🔗 Öppna preview</a>`
-                : `<span style="color:#888;font-size:12px">Ingen länk</span>`
-            }
-          </div>
+      html += `<div class="ad-card"><div class="ad-row">
+        <div class="ad-name">${a.name || a.id}<span class="ad-id"> ${a.id || ""}</span></div>
+        <div class="ad-link">
+          ${a.error
+            ? `<span class="ad-error">❌ ${a.error}</span>`
+            : a.preview_shareable_link
+              ? `<a href="${a.preview_shareable_link}" target="_blank">🔗 Öppna preview</a>`
+              : `<span style="color:#888;font-size:12px">Ingen länk</span>`
+          }
         </div>
-      </div>`;
+      </div></div>`;
     }
     html += `</div>`;
   }
-
   container.innerHTML = html;
 }
 
-function downloadReport() {
-  const date = new Date().toLocaleDateString("sv-SE");
+function downloadExcel() {
+  const wb = XLSX.utils.book_new();
+  const rows = [["Konto", "Annons-ID", "Annonsnamn", "Previewlänk"]];
 
-  // Coop logo as inline SVG (green wordmark)
-  const coopLogo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220" width="120" height="44">
-    <rect width="600" height="220" fill="#000"/>
-    <text x="50%" y="58%" dominant-baseline="middle" text-anchor="middle"
-      font-family="Arial Black, Arial, sans-serif" font-weight="900"
-      font-size="160" fill="#00A550" letter-spacing="-8">coop</text>
-  </svg>`;
-
-  let rows = "";
-  let rowIndex = 0;
   for (const g of allGroups) {
     for (const a of g.ads) {
       if (!a.preview_shareable_link) continue;
-      const bg = rowIndex % 2 === 0 ? "#1a1a1a" : "#222";
-      rows += `<tr style="background:${bg}">
-        <td style="padding:14px 20px;color:#aaa;font-size:12px;border-bottom:1px solid #333;">${g.account?.name || "—"}</td>
-        <td style="padding:14px 20px;color:#fff;font-size:13px;border-bottom:1px solid #333;">${a.name || a.id}</td>
-        <td style="padding:14px 20px;border-bottom:1px solid #333;text-align:center;">
-          <a href="${a.preview_shareable_link}" target="_blank"
-            style="display:inline-block;background:#00A550;color:#fff;text-decoration:none;
-            padding:7px 18px;border-radius:6px;font-size:13px;font-weight:600;letter-spacing:0.3px;">
-            Visa annons →
-          </a>
-        </td>
-      </tr>`;
-      rowIndex++;
+      rows.push([
+        g.account?.name || "",
+        a.id || "",
+        a.name || "",
+        a.preview_shareable_link
+      ]);
     }
   }
 
-  const html = `<!DOCTYPE html>
-<html lang="sv">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Annonspreview – ${date}</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #111; color: #fff; min-height: 100vh; }
-  .header { background: #000; padding: 32px 40px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #00A550; }
-  .header-left h1 { font-size: 13px; font-weight: 400; color: #aaa; margin-top: 10px; letter-spacing: 1px; text-transform: uppercase; }
-  .header-right { text-align: right; }
-  .header-right p { font-size: 12px; color: #666; margin-top: 4px; }
-  .scream-badge { font-size: 11px; color: #fff; background: #222; border: 1px solid #444; border-radius: 4px; padding: 3px 10px; display: inline-block; margin-bottom: 6px; letter-spacing: 1px; text-transform: uppercase; }
-  .content { padding: 40px; max-width: 1000px; margin: 0 auto; }
-  .summary { margin-bottom: 28px; color: #aaa; font-size: 13px; }
-  .summary strong { color: #fff; }
-  table { width: 100%; border-collapse: collapse; border-radius: 10px; overflow: hidden; }
-  thead tr { background: #000; }
-  thead th { padding: 12px 20px; text-align: left; font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 1px; border-bottom: 2px solid #00A550; }
-  .footer { text-align: center; padding: 40px; color: #444; font-size: 12px; border-top: 1px solid #222; margin-top: 40px; }
-  .footer span { color: #666; }
-</style>
-</head>
-<body>
-  <div class="header">
-    <div class="header-left">
-      ${coopLogo}
-      <h1>Annonspreview</h1>
-    </div>
-    <div class="header-right">
-      <div class="scream-badge">Scream Mediabyrå</div>
-      <p>Sammanställd ${date}</p>
-    </div>
-  </div>
-  <div class="content">
-    <p class="summary">Totalt <strong>${rowIndex} annonser</strong> — klicka på knappen för att förhandsgranska varje annons.</p>
-    <table>
-      <thead>
-        <tr>
-          <th>Konto</th>
-          <th>Annonsnamn</th>
-          <th style="text-align:center">Preview</th>
-        </tr>
-      </thead>
-      <tbody>${rows}</tbody>
-    </table>
-  </div>
-  <div class="footer">
-    <span>Scream Mediabyrå AB • scream.se</span>
-  </div>
-</body>
-</html>`;
+  const ws = XLSX.utils.aoa_to_sheet(rows);
 
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `annonspreview-${date}.html`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+  // Kolumnbredder
+  ws["!cols"] = [{ wch: 20 }, { wch: 22 }, { wch: 55 }, { wch: 40 }];
 
-function copyAll() {
-  const lines = allGroups.flatMap(g =>
-    g.ads.filter(a => a.preview_shareable_link).map(a =>
-      `${g.account?.name || ""} | ${a.name || a.id} | ${a.preview_shareable_link}`
-    )
-  ).join("\n");
-  navigator.clipboard.writeText(lines);
-  const btn = document.getElementById("copyAll");
-  btn.textContent = "✓ Kopierat!";
-  btn.className = "done";
-  setTimeout(() => { btn.textContent = "Kopiera alla"; btn.className = ""; }, 2000);
+  // Gör länkarna klickbara
+  for (let r = 1; r < rows.length; r++) {
+    const cellRef = XLSX.utils.encode_cell({ r, c: 3 });
+    if (ws[cellRef]) {
+      ws[cellRef].l = { Target: rows[r][3], Tooltip: "Öppna preview" };
+    }
+  }
+
+  XLSX.utils.book_append_sheet(wb, ws, "Previews");
+  const date = new Date().toLocaleDateString("sv-SE").replace(/\//g, "-");
+  XLSX.writeFile(wb, `annonspreview-${date}.xlsx`);
 }
 </script>
 </body>
