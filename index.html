@@ -28,7 +28,7 @@
   .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
   .results-header h2 { font-size: 16px; font-weight: 700; }
   .group { margin-bottom: 20px; }
-  .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
   .badge { color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
   .group-name { font-weight: 700; font-size: 14px; }
   .group-count { font-size: 12px; color: #888; }
@@ -40,6 +40,7 @@
   .ad-link a:hover { text-decoration: underline; }
   .ad-error { color: #c0392b; font-size: 12px; }
   .account-label { font-size: 11px; color: #888; background: #efefef; border-radius: 4px; padding: 2px 6px; }
+  .rate-limit-note { font-size: 12px; color: #888; background: #fff8e1; border: 1px solid #ffe082; border-radius: 6px; padding: 8px 12px; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -83,6 +84,11 @@ const AD_ACCOUNTS = [
 
 const API = "https://graph.facebook.com/v19.0";
 
+// ── Rate-limit-hantering ──────────────────────────────────────
+// Paus mellan varje API-anrop (ms). Öka om du fortfarande träffar gränsen.
+const DELAY_MS = 350;
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
 // Fyll dropdown
 const sel = document.getElementById("accountSelect");
 AD_ACCOUNTS.forEach(a => {
@@ -100,28 +106,54 @@ async function fetchJSON(url) {
   return json;
 }
 
+// Hämtar alla annonser för ett annons-ID direkt (snabbaste vägen, 1 anrop)
 async function getAdPreview(adId) {
   const json = await fetchJSON(`${API}/${adId}?fields=id,name,preview_shareable_link&access_token=${ACCESS_TOKEN}`);
   if (json.error) return null;
   return { id: json.id, name: json.name, preview_shareable_link: json.preview_shareable_link, account: null };
 }
 
+// ── Förbättrad: hoppar adsets-steget och hämtar ads direkt från kampanj/annonsset ──
 async function findAdsForId(rawId) {
-  // Try as campaign → adsets → ads
-  const adsets = await fetchJSON(`${API}/${rawId}/adsets?fields=id&limit=100&access_token=${ACCESS_TOKEN}`);
+
+  // STEG 1: Försök hämta annonser direkt från kampanj-ID (ett enda anrop istället för kampanj→adsets→ads)
+  await sleep(DELAY_MS);
+  const directAds = await fetchJSON(
+    `${API}/${rawId}/ads?fields=id,name,preview_shareable_link&limit=500&access_token=${ACCESS_TOKEN}`
+  );
+
+  if (!directAds.error && directAds.data?.length > 0) {
+    // Paginera om det finns fler sidor
+    let ads = [...directAds.data];
+    let paging = directAds.paging;
+    while (paging?.next) {
+      await sleep(DELAY_MS);
+      const page = await fetchJSON(paging.next);
+      if (page.error || !page.data?.length) break;
+      ads = ads.concat(page.data);
+      paging = page.paging;
+    }
+    // Avgör om det var en kampanj eller ett annonsset baserat på ID-längd (kampanjer ~15 siffror, adsets ~18)
+    const type = rawId.length <= 16 ? "campaign" : "adset";
+    return { type, ads };
+  }
+
+  // STEG 2: Fallback – kolla om det är ett annonsset via /adsets (kan vara en kampanj utan aktiva annonser)
+  await sleep(DELAY_MS);
+  const adsets = await fetchJSON(
+    `${API}/${rawId}/adsets?fields=id&limit=100&access_token=${ACCESS_TOKEN}`
+  );
   if (!adsets.error && adsets.data?.length > 0) {
+    // Det är en kampanj men utan annonser direkt, loopa adsets med throttling
     let ads = [];
     for (const as of adsets.data) {
-      const adsInSet = await fetchJSON(`${API}/${as.id}/ads?fields=id,name,preview_shareable_link&limit=200&access_token=${ACCESS_TOKEN}`);
+      await sleep(DELAY_MS);
+      const adsInSet = await fetchJSON(
+        `${API}/${as.id}/ads?fields=id,name,preview_shareable_link&limit=500&access_token=${ACCESS_TOKEN}`
+      );
       if (!adsInSet.error && adsInSet.data) ads = ads.concat(adsInSet.data);
     }
     return { type: "campaign", ads };
-  }
-
-  // Try as adset → ads
-  const adsInSet = await fetchJSON(`${API}/${rawId}/ads?fields=id,name,preview_shareable_link&limit=200&access_token=${ACCESS_TOKEN}`);
-  if (!adsInSet.error && adsInSet.data?.length > 0) {
-    return { type: "adset", ads: adsInSet.data };
   }
 
   return null;
@@ -239,11 +271,8 @@ function downloadExcel() {
   }
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
-
-  // Kolumnbredder
   ws["!cols"] = [{ wch: 20 }, { wch: 22 }, { wch: 55 }, { wch: 40 }];
 
-  // Gör länkarna klickbara
   for (let r = 1; r < rows.length; r++) {
     const cellRef = XLSX.utils.encode_cell({ r, c: 3 });
     if (ws[cellRef]) {
