@@ -15,21 +15,18 @@
   textarea { width: 100%; padding: 9px 12px; border: 1.5px solid #d0d0d0; border-radius: 8px; font-size: 14px; outline: none; background: #fff; resize: vertical; font-family: monospace; font-size: 13px; }
   .hint { font-size: 12px; color: #888; margin-top: 4px; }
   .actions { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
-  button {
-    padding: 10px 24px; border-radius: 8px; font-size: 15px;
-    font-weight: 600; cursor: pointer; border: none;
-  }
+  button { padding: 10px 24px; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; border: none; }
   #runBtn { background: #1877f2; color: #fff; }
   #runBtn:disabled { background: #999; cursor: not-allowed; }
   #downloadBtn { background: #1d6f42; color: #fff; display: none; }
   #progress { font-size: 13px; color: #666; margin-top: 10px; min-height: 20px; }
   #error { color: #c0392b; font-size: 13px; margin-top: 8px; }
   #results { margin-top: 24px; }
-  .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .results-header { margin-bottom: 12px; }
   .results-header h2 { font-size: 16px; font-weight: 700; }
   .group { margin-bottom: 20px; }
   .group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-  .badge { color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
+  .badge { color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 2px 8px; background: #6f42c1; }
   .group-name { font-weight: 700; font-size: 14px; }
   .group-count { font-size: 12px; color: #888; }
   .ad-card { background: #f8f9fa; border-radius: 10px; padding: 12px 16px; margin-bottom: 8px; border: 1px solid #e0e0e0; }
@@ -40,22 +37,21 @@
   .ad-link a:hover { text-decoration: underline; }
   .ad-error { color: #c0392b; font-size: 12px; }
   .account-label { font-size: 11px; color: #888; background: #efefef; border-radius: 4px; padding: 2px 6px; }
-  .rate-limit-note { font-size: 12px; color: #888; background: #fff8e1; border: 1px solid #ffe082; border-radius: 6px; padding: 8px 12px; margin-top: 12px; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>🔗 Meta Ad Preview Generator</h1>
-  <p class="sub">Klistra in kampanj-ID, annonsset-ID eller annons-ID — verktyget söker igenom alla konton automatiskt.</p>
+  <p class="sub">Klistra in kampanj-ID:n — verktyget hämtar alla annonser och genererar previewlänkar.</p>
 
   <label>Annonskonto</label>
   <select id="accountSelect" style="width:100%;padding:9px 12px;border:1.5px solid #d0d0d0;border-radius:8px;font-size:14px;outline:none;background:#fff;">
     <option value="">— Välj konto —</option>
   </select>
 
-  <label>ID:n (kampanj, annonsset eller annons)</label>
-  <textarea id="adIds" rows="5" placeholder="120210000000001&#10;120210000000002&#10;120210000000003"></textarea>
-  <p class="hint">Ett ID per rad eller kommaseparerat.</p>
+  <label>Kampanj-ID:n</label>
+  <textarea id="campaignIds" rows="5" placeholder="120210000000001&#10;120210000000002&#10;120210000000003"></textarea>
+  <p class="hint">Ett kampanj-ID per rad eller kommaseparerat.</p>
 
   <p id="error"></p>
   <div class="actions">
@@ -74,7 +70,6 @@
 const ACCESS_TOKEN = "EAAVHAHiX4V4BRBDZA3vOb1XMW6v45P01mvcfppeCusIL1fNP1QQx4mMJpQnBom4fZBbE1ehBkIjc4BqaLY7cDZAkTJRcxZAucRs6dHiIK5LZArQ6ZCEyidJSoiOZClCdKvjPG3RbraJImXOoeOaADJ1D2Tg7SGB83fkHFMoiNsZC7qHrmPkHdKr2ZCEpkzCXTCAZDZD";
 // ============================================================
 
-// Hårdkodade annonskonton
 const AD_ACCOUNTS = [
   { id: "3559365024305253",  name: "Coop Smartly" },
   { id: "785563639675746",   name: "Coop Marknad" },
@@ -83,10 +78,7 @@ const AD_ACCOUNTS = [
 ];
 
 const API = "https://graph.facebook.com/v19.0";
-
-// ── Rate-limit-hantering ──────────────────────────────────────
-// Paus mellan varje API-anrop (ms). Öka om du fortfarande träffar gränsen.
-const DELAY_MS = 350;
+const DELAY_MS = 600;
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // Fyll dropdown
@@ -106,79 +98,48 @@ async function fetchJSON(url) {
   return json;
 }
 
-// Hämtar alla annonser för ett annons-ID direkt (snabbaste vägen, 1 anrop)
-async function getAdPreview(adId) {
-  const json = await fetchJSON(`${API}/${adId}?fields=id,name,preview_shareable_link&access_token=${ACCESS_TOKEN}`);
-  if (json.error) return null;
-  return { id: json.id, name: json.name, preview_shareable_link: json.preview_shareable_link, account: null };
-}
+// Hämtar alla annonser för ett kampanj-ID, med paginering
+async function fetchAdsForCampaign(campaignId) {
+  let ads = [];
+  let url = `${API}/${campaignId}/ads?fields=id,name,preview_shareable_link&limit=500&access_token=${ACCESS_TOKEN}`;
 
-// ── Förbättrad: hoppar adsets-steget och hämtar ads direkt från kampanj/annonsset ──
-async function findAdsForId(rawId) {
+  while (url) {
+    await sleep(DELAY_MS);
+    const json = await fetchJSON(url);
 
-  // STEG 1: Försök hämta annonser direkt från kampanj-ID (ett enda anrop istället för kampanj→adsets→ads)
-  await sleep(DELAY_MS);
-  const directAds = await fetchJSON(
-    `${API}/${rawId}/ads?fields=id,name,preview_shareable_link&limit=500&access_token=${ACCESS_TOKEN}`
-  );
-
-  if (!directAds.error && directAds.data?.length > 0) {
-    // Paginera om det finns fler sidor
-    let ads = [...directAds.data];
-    let paging = directAds.paging;
-    while (paging?.next) {
-      await sleep(DELAY_MS);
-      const page = await fetchJSON(paging.next);
-      if (page.error || !page.data?.length) break;
-      ads = ads.concat(page.data);
-      paging = page.paging;
+    if (json.error) {
+      return { error: json.error.message };
     }
-    // Avgör om det var en kampanj eller ett annonsset baserat på ID-längd (kampanjer ~15 siffror, adsets ~18)
-    const type = rawId.length <= 16 ? "campaign" : "adset";
-    return { type, ads };
+
+    if (json.data?.length) {
+      ads = ads.concat(json.data);
+    }
+
+    url = json.paging?.next || null;
   }
 
-  // STEG 2: Fallback – kolla om det är ett annonsset via /adsets (kan vara en kampanj utan aktiva annonser)
-  await sleep(DELAY_MS);
-  const adsets = await fetchJSON(
-    `${API}/${rawId}/adsets?fields=id&limit=100&access_token=${ACCESS_TOKEN}`
-  );
-  if (!adsets.error && adsets.data?.length > 0) {
-    // Det är en kampanj men utan annonser direkt, loopa adsets med throttling
-    let ads = [];
-    for (const as of adsets.data) {
-      await sleep(DELAY_MS);
-      const adsInSet = await fetchJSON(
-        `${API}/${as.id}/ads?fields=id,name,preview_shareable_link&limit=500&access_token=${ACCESS_TOKEN}`
-      );
-      if (!adsInSet.error && adsInSet.data) ads = ads.concat(adsInSet.data);
-    }
-    return { type: "campaign", ads };
-  }
-
-  return null;
+  return { ads };
 }
-
-const typeLabel = { campaign: "Kampanj", adset: "Annonsset", ad: "Annons" };
-const typeColor  = { campaign: "#6f42c1", adset: "#0d6efd", ad: "#198754" };
 
 let allGroups = [];
 
 async function run() {
-  const rawIds = document.getElementById("adIds").value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-  const errEl  = document.getElementById("error");
+  const rawIds = document.getElementById("campaignIds").value
+    .split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  const errEl = document.getElementById("error");
   errEl.textContent = "";
   document.getElementById("downloadBtn").style.display = "none";
 
   if (!ACCESS_TOKEN || ACCESS_TOKEN === "KLISTRA_IN_DITT_TOKEN_HÄR") {
-    errEl.textContent = "⚠️ Öppna HTML-filen i en textredigerare och klistra in ditt access token.";
+    errEl.textContent = "⚠️ Öppna HTML-filen och klistra in ditt access token.";
     return;
   }
+
   const selectedAccountId = document.getElementById("accountSelect").value;
   const selectedAccount = AD_ACCOUNTS.find(a => a.id === selectedAccountId);
 
   if (!selectedAccountId) { errEl.textContent = "⚠️ Välj ett annonskonto."; return; }
-  if (!rawIds.length) { errEl.textContent = "⚠️ Lägg till minst ett ID."; return; }
+  if (!rawIds.length)      { errEl.textContent = "⚠️ Lägg till minst ett kampanj-ID."; return; }
 
   const btn = document.getElementById("runBtn");
   btn.disabled = true;
@@ -186,28 +147,31 @@ async function run() {
   document.getElementById("results").innerHTML = "";
   allGroups = [];
 
-  for (const rawId of rawIds) {
-    setProgress(`Kollar ID: ${rawId}...`);
+  for (const campaignId of rawIds) {
+    setProgress(`Hämtar annonser för kampanj ${campaignId}...`);
 
-    // 1. Försök direkt som annons-ID
-    const direct = await getAdPreview(rawId);
-    if (direct) {
-      direct.account = selectedAccount;
-      allGroups.push({ label: direct.name || rawId, type: "ad", account: selectedAccount, ads: [direct] });
-      renderResults();
-      continue;
+    const result = await fetchAdsForCampaign(campaignId);
+
+    if (result.error) {
+      allGroups.push({
+        label: campaignId,
+        account: selectedAccount,
+        ads: [{ id: campaignId, name: campaignId, error: result.error }]
+      });
+    } else if (!result.ads.length) {
+      allGroups.push({
+        label: campaignId,
+        account: selectedAccount,
+        ads: [{ id: campaignId, name: campaignId, error: "Inga annonser hittades" }]
+      });
+    } else {
+      allGroups.push({
+        label: campaignId,
+        account: selectedAccount,
+        ads: result.ads
+      });
     }
 
-    // 2. Försök som kampanj eller annonsset
-    const found = await findAdsForId(rawId);
-    if (found) {
-      allGroups.push({ label: rawId, type: found.type, account: selectedAccount, ads: found.ads });
-      renderResults();
-      continue;
-    }
-
-    // 3. Hittades ingenting
-    allGroups.push({ label: rawId, type: "?", account: null, ads: [{ id: rawId, name: rawId, error: "Hittades inte" }] });
     renderResults();
   }
 
@@ -230,7 +194,7 @@ function renderResults() {
   for (const g of allGroups) {
     html += `<div class="group">
       <div class="group-header">
-        <span class="badge" style="background:${typeColor[g.type] || '#888'}">${typeLabel[g.type] || g.type}</span>
+        <span class="badge">Kampanj</span>
         <span class="group-name">${g.label}</span>
         ${g.account ? `<span class="account-label">${g.account.name}</span>` : ""}
         <span class="group-count">${g.ads.length} annons${g.ads.length !== 1 ? "er" : ""}</span>
@@ -251,18 +215,20 @@ function renderResults() {
     }
     html += `</div>`;
   }
+
   container.innerHTML = html;
 }
 
 function downloadExcel() {
   const wb = XLSX.utils.book_new();
-  const rows = [["Konto", "Annons-ID", "Annonsnamn", "Previewlänk"]];
+  const rows = [["Konto", "Kampanj-ID", "Annons-ID", "Annonsnamn", "Previewlänk"]];
 
   for (const g of allGroups) {
     for (const a of g.ads) {
       if (!a.preview_shareable_link) continue;
       rows.push([
         g.account?.name || "",
+        g.label,
         a.id || "",
         a.name || "",
         a.preview_shareable_link
@@ -271,12 +237,12 @@ function downloadExcel() {
   }
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws["!cols"] = [{ wch: 20 }, { wch: 22 }, { wch: 55 }, { wch: 40 }];
+  ws["!cols"] = [{ wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 55 }, { wch: 40 }];
 
   for (let r = 1; r < rows.length; r++) {
-    const cellRef = XLSX.utils.encode_cell({ r, c: 3 });
+    const cellRef = XLSX.utils.encode_cell({ r, c: 4 });
     if (ws[cellRef]) {
-      ws[cellRef].l = { Target: rows[r][3], Tooltip: "Öppna preview" };
+      ws[cellRef].l = { Target: rows[r][4], Tooltip: "Öppna preview" };
     }
   }
 
